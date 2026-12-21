@@ -35,7 +35,6 @@ COVERS: dict[str, tuple[LocalTuyaEntity, ...]] = {
     "cl": (
         LocalTuyaEntity(
             id=DPCode.CONTROL,
-            name="Curtain",
             custom_configs=localtuya_cover("open_close_stop", "position"),
             current_state=DPCode.SITUATION_SET,
             current_position_dp=(DPCode.PERCENT_STATE, DPCode.PERCENT_CONTROL),

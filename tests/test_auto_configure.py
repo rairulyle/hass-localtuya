@@ -213,3 +213,23 @@ async def test_auto_configure():
     category = COVER_DEVICE_DATA["device_cloud_info"]["category"]
     entities = gen_localtuya_entities(COVER_DEVICE_DATA["device_config"], category)
     assert len(entities) > 4
+
+
+async def test_only_the_main_curtain_has_no_name():
+    config = {
+        "friendly_name": "Dining Sheer Curtain",
+        "dps_strings": [
+            "1 ( code: control , value: stop )",
+            "2 ( code: percent_control , value: 100 )",
+            "4 ( code: control_2 , value: stop )",
+            "5 ( code: percent_control_2 , value: 100 )",
+            "6 ( code: control_3 , value: stop )",
+            "7 ( code: percent_control_3 , value: 100 )",
+            "8 ( code: control_4 , value: stop )",
+            "9 ( code: percent_control_4 , value: 100 )",
+        ],
+    }
+    entities = gen_localtuya_entities(config, "cl")
+    names = {e["id"]: e["friendly_name"] for e in entities if e["platform"] == "cover"}
+
+    assert names == {"1": "", "4": "Curtain 2", "6": "Curtain 3", "8": "Curtain 4"}

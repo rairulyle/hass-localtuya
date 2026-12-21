@@ -99,6 +99,13 @@ class Setup:
         self.search.async_check()
         await self.advance(2 * MINUTE)
 
+    async def connection_attempted(self, dev_id):
+        """Wait for the first connection attempt of the device to end."""
+        async with asyncio.timeout(10):
+            dev = self.devices[self.host(dev_id)]
+            while dev.is_connecting or not (dev.connected or dev._task_reconnect):
+                await asyncio.sleep(0.01)
+
     async def connected(self, *dev_ids):
         async with asyncio.timeout(10):
             while not all(
@@ -282,7 +289,7 @@ async def test_open_port_that_never_answers_is_rejected(
         assert setup.reloads == 0
 
 
-@pytest.mark.parametrize("version", ["3.4", "3.5"])
+@pytest.mark.parametrize("version", ["3.1", "3.3", "3.4", "3.5"])
 async def test_swapped_devices_are_corrected_with_one_reload(
     localtuya_with, on_network, version
 ):
@@ -314,6 +321,33 @@ async def test_swapped_devices_that_accept_any_key_are_corrected(
 
         assert (setup.host(ID_A), setup.host(ID_B)) == (NEW, OLD)
         assert setup.reloads == 1
+
+
+@pytest.mark.parametrize("version", ["3.1", "3.3", "3.4", "3.5"])
+async def test_device_whose_address_was_taken_is_found(
+    localtuya_with, on_network, version
+):
+    await on_network(OLD, FakeDevice(ID_B, KEY_B, version))
+    await on_network(NEW, FakeDevice(ID_A, KEY_A, version))
+    async with localtuya_with(device(ID_A, KEY_A, OLD, version)) as setup:
+        await setup.connection_attempted(ID_A)
+        await setup.go_missing()
+
+        assert setup.host(ID_A) == NEW
+        assert setup.reloads == 1
+
+
+@pytest.mark.parametrize("version", ["3.1", "3.3"])
+async def test_connected_device_without_a_status_is_never_searched(
+    localtuya_with, on_network, version
+):
+    fake = await on_network(OLD, FakeDevice(ID_A, KEY_A, version, no_status=True))
+    async with localtuya_with(device(ID_A, KEY_A, OLD, version)) as setup:
+        await setup.connected(ID_A)
+        await setup.go_missing()
+
+        assert setup.scans == []
+        assert fake.connections == 1
 
 
 async def test_one_search_covers_all_missing_devices(localtuya_with, on_network):

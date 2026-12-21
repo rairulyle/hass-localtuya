@@ -320,6 +320,14 @@ class DeviceSearch:
         devices = [dev for dev in self._devices if not _is_online(dev)]
         try:
             await asyncio.gather(*(dev.pause_reconnect() for dev in devices))
+            # What is still connected holds the only connection of another device.
+            await asyncio.gather(
+                *(
+                    dev._interface.close()
+                    for dev in devices
+                    if dev.connected and not _is_online(dev)
+                )
+            )
             yield
         finally:
             for dev in devices:
@@ -385,8 +393,10 @@ def _is_online(dev: TuyaDevice) -> bool:
     """Return whether the device is connected, and is not another one in its place."""
     if not dev.connected or dev.is_connecting:
         return False
-    # A connection also survives a key exchange that failed.
-    return dev._interface.version < 3.4 or dev._interface.session_key_verified
+    # A connection also survives a key exchange that failed, or an unreadable status.
+    if dev._interface.version < 3.4:
+        return not dev._interface.status_of_other_device
+    return dev._interface.session_key_verified
 
 
 async def _is_device_at(dev: TuyaDevice, host: str) -> bool:

@@ -492,6 +492,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.local_nonce = b"0123456789abcdef"  # not-so-random random key
         self.remote_nonce = b""
         self.session_key_verified = False
+        self.status_of_other_device = False
         self.dps_whitelist = UPDATE_DPS_WHITELIST
         self.dispatched_dps = {}  # Store payload so we can trigger an event in HA.
         self._last_command_sent = 1  # The time last command was sent
@@ -804,6 +805,11 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             self.debug(f"ACK received for command {real_cmd}: ignoring: {msg.seqno}")
             return None
         payload = self._decode_payload(msg.payload)
+        if command == CMDType.DP_QUERY and not nodeID and msg.payload and payload:
+            # 3.1 may answer in plain text, then only the ID tells devices apart.
+            self.status_of_other_device = "Err" in payload or (
+                self.version == 3.1 and payload.get("devId", self.id) != self.id
+            )
 
         # Perform a new exchange (once) if we switched device type
         if dev_type != self.dev_type:

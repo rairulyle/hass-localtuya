@@ -37,6 +37,7 @@ class FakeDevice:
         type_0d=False,
         hang_up_on_query=False,
         accept_any_key=False,
+        no_status=False,
     ):
         self.id = dev_id
         self.key = key.encode()
@@ -46,6 +47,7 @@ class FakeDevice:
         self.type_0d = type_0d
         self.hang_up_on_query = hang_up_on_query
         self.accept_any_key = accept_any_key
+        self.no_status = no_status
         self.commands = []
         self.connections = 0
         self.open_now = 0
@@ -139,6 +141,8 @@ class FakeDevice:
         if self.type_0d and msg.cmd == CMDType.DP_QUERY:
             refusal = b"json obj data unvalid"  # codespell:ignore
             return self._pack(msg.seqno, msg.cmd, refusal, session["key"])
+        if self.no_status:
+            return self._pack(msg.seqno, msg.cmd, b"", session["key"])
         status = json.dumps({"devId": self.id, "dps": {"1": "stop", "2": 40}}).encode()
         return self._pack(msg.seqno, msg.cmd, status, session["key"])
 

@@ -44,7 +44,7 @@ from .const import (
 
 from .device_search import (
     DeviceSearch,
-    async_is_address_disputed,
+    async_accept_address,
     async_save_addresses,
 )
 from .discovery import TuyaDiscovery
@@ -136,7 +136,7 @@ async def async_setup(hass: HomeAssistant, config: dict):
             return
 
         dev_id, address = device["gwId"], device["ip"]
-        if async_is_address_disputed(hass, entry, dev_id, address, discovery.devices):
+        if not async_accept_address(hass, entry, dev_id, address, discovery.devices):
             _LOGGER.debug("Ignoring announced address %s, it is in use", address)
             return
 

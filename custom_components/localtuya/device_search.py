@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 DATA_SEARCH_LOCK = "device_search_lock"
+DATA_TAKEOVERS = "address_takeovers"
 
 TUYA_PORT = 6668
 CHECK_INTERVAL = timedelta(seconds=30)
@@ -42,6 +43,7 @@ MISSING_AFTER = 2 * 60
 FIRST_RETRY = 10 * 60
 NEXT_RETRIES = 30 * 60
 REFUSED_RETRY = 6 * 60 * 60
+TAKEOVER_PAUSE = 30 * 60
 
 PORT_TIMEOUT = 1
 MAX_CONNECTIONS = 32
@@ -89,7 +91,7 @@ def async_save_addresses(
 
 
 @callback
-def async_is_address_disputed(
+def async_accept_address(
     hass: HomeAssistant,
     entry: ConfigEntry,
     dev_id: str,
@@ -97,10 +99,12 @@ def async_is_address_disputed(
     announced: dict[str, dict],
 ) -> bool:
     """
-    Return whether another device is at the address, or announced it as well.
+    Return whether to follow the announcement of a device.
 
-    Following both announcements would move the two devices back and forth, with a
-    reload each time. The search settles it, because it asks for proof of the key.
+    When two devices announce one address, following both would move them back and
+    forth, with a reload each time. So a device that is connected or announced there
+    keeps its address, and otherwise a device can take the address of another one
+    once in a while. The search settles the rest, it asks for proof of the key.
     """
     devices: dict[str, dict] = entry.data[CONF_DEVICES]
     own = {
@@ -109,17 +113,26 @@ def async_is_address_disputed(
         if dev_id in (key, conf.get(CONF_GATEWAY_ID))
     }
     if all(devices[key][CONF_HOST] == address for key in own):
-        return False
+        return True
     if any(
         dev._device_config.host == address and dev.id not in own
         for dev in _online_devices(hass)
     ):
-        return True
-    return any(
-        conf[CONF_HOST] == address and announced.get(key, {}).get("ip") == address
+        return False
+    holders = [
+        key
         for key, conf in devices.items()
-        if key not in own
-    )
+        if key not in own and conf[CONF_HOST] == address
+    ]
+    if not holders:
+        return True
+    if any(announced.get(key, {}).get("ip") == address for key in holders):
+        return False
+    takeovers = hass.data[DOMAIN].setdefault(DATA_TAKEOVERS, {})
+    if monotonic() < takeovers.get((dev_id, address), 0):
+        return False
+    takeovers[dev_id, address] = monotonic() + TAKEOVER_PAUSE
+    return True
 
 
 def _displaced(parents: dict[str, str], addresses: dict[str, str]) -> dict[str, str]:

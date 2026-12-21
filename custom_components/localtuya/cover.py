@@ -58,6 +58,9 @@ COVER_MODES = {
 }
 
 COVER_TIMEOUT_TOLERANCE = 3.0
+# How long after a command the motor may still report the end of the movement
+# that the command replaced.
+REVERSAL_WINDOW = 5.0
 
 DEF_CMD_SET = list(COVER_COMMANDS.values())[0]
 DEF_POS_MODE = list(COVER_MODES.values())[0]
@@ -105,6 +108,8 @@ class LocalTuyaCover(LocalTuyaEntity, CoverEntity):
         self._stop_switch = self._config.get(CONF_STOP_SWITCH_DP)
         self._position_inverted = self._config.get(CONF_POSITION_INVERTED)
         self._current_task = None
+        self._reversal_deadline = 0.0
+        self._paused_action = None
 
     @property
     def supported_features(self):
@@ -185,6 +190,7 @@ class LocalTuyaCover(LocalTuyaEntity, CoverEntity):
             self.debug("Done")
 
         elif self._config[CONF_POSITIONING_MODE] == MODE_SET_POSITION:
+            self._expect_reversal()
             converted_position = int(kwargs[ATTR_POSITION])
             if self._position_inverted:
                 converted_position = 100 - converted_position
@@ -208,6 +214,7 @@ class LocalTuyaCover(LocalTuyaEntity, CoverEntity):
     async def async_open_cover(self, **kwargs):
         """Open the cover."""
         self.debug("Launching command %s to cover ", self._open_cmd)
+        self._expect_reversal()
         await self._device.set_dp(self._open_cmd, self._dp_id)
         if self._config[CONF_POSITIONING_MODE] == MODE_TIME_BASED:
             if self._current_task is not None:
@@ -226,6 +233,7 @@ class LocalTuyaCover(LocalTuyaEntity, CoverEntity):
     async def async_close_cover(self, **kwargs):
         """Close cover."""
         self.debug("Launching command %s to cover ", self._close_cmd)
+        self._expect_reversal()
         await self._device.set_dp(self._close_cmd, self._dp_id)
         if self._config[CONF_POSITIONING_MODE] == MODE_TIME_BASED:
             if self._current_task is not None:
@@ -316,13 +324,49 @@ class LocalTuyaCover(LocalTuyaEntity, CoverEntity):
             # store the time of the last movement change
             self._timer_start = time.time()
 
+        self._follow_control_dp()
+
         # Keep record in last_state as long as not during connection/re-connection,
         # as last state will be used to restore the previous state
         if (self._state is not None) and (not self._device.is_connecting):
             self._last_state = self._state
 
+    def _expect_reversal(self):
+        """Prepare for a command that may replace a movement in progress."""
+        moving = self._state not in (None, self._stop_cmd)
+        self._reversal_deadline = time.monotonic() + REVERSAL_WINDOW if moving else 0.0
+        self._paused_action = None
+
+    def _follow_control_dp(self):
+        """End the movement when the control DP changes to the stop command."""
+        if (
+            self._state == self._previous_state
+            or self._config[CONF_POSITIONING_MODE] == MODE_TIME_BASED
+        ):
+            return
+
+        reversing = time.monotonic() < self._reversal_deadline
+        if self._state != self._stop_cmd:
+            if reversing and self._paused_action:
+                self._current_state_action = self._paused_action
+            self._paused_action = None
+            self._reversal_deadline = 0.0
+            return
+
+        action = self._current_state
+        if reversing and action in (STATE_SET_OPENING, STATE_SET_CLOSING):
+            # The control DP may not change again, the position ends this movement.
+            self._reversal_deadline = 0.0
+            return
+
+        # The raw value can name the wrong direction, so keep the commanded one in
+        # case this is only the pause of a reversal.
+        self._paused_action = action if reversing and action != STATE_STOPPED else None
+        self._current_state_action = STATE_STOPPED
+
     def update_state(self, action, position=None):
         """Update cover current states."""
+        self._paused_action = None
         if (state := self._current_state_action) == action:
             return
 

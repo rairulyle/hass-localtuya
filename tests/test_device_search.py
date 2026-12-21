@@ -647,6 +647,19 @@ async def test_broadcasts_correct_swapped_devices(localtuya_with):
         assert setup.reloads == 1
 
 
+@pytest.mark.parametrize("address", ["not an address", "127.0.0.300", 5])
+async def test_broadcast_with_an_invalid_address_is_ignored(localtuya_with, address):
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        known = setup.hass.data[DOMAIN][DATA_DISCOVERY]
+        message = json.dumps({"gwId": ID_A, "ip": address}).encode()
+        for _ in range(3):
+            known.datagram_received(message, (OLD, 1))
+            await setup.hass.async_block_till_done()
+
+        assert known.devices == {}
+        assert setup.host(ID_A) == OLD
+
+
 async def test_broadcast_without_a_product_key_updates_the_address(localtuya_with):
     async with localtuya_with(device(ID_A, KEY_A, OLD, product_key="p")) as setup:
         setup.hass.data[DOMAIN][DATA_DISCOVERY].device_found({"gwId": ID_A, "ip": NEW})

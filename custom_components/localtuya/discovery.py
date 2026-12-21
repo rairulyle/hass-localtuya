@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from hashlib import md5
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface
 from socket import inet_aton
 
 from cryptography.hazmat.backends import default_backend
@@ -164,6 +164,8 @@ class TuyaDiscovery(asyncio.DatagramProtocol):
         # Requests of apps, our own included, arrive here too.
         if not gwid or not ip:
             return
+        # Anyone on the network can send these, raises when it is not an address.
+        IPv4Address(str(ip))
         # If device found but the ip changed.
         if gwid in self.devices and (self.devices[gwid].get("ip") != ip):
             self.devices.pop(gwid)

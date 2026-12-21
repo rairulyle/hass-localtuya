@@ -94,6 +94,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self.is_closing = False
         self._task_connect: asyncio.Task | None = None
         self._task_reconnect: asyncio.Task | None = None
+        self._reconnect_paused = False
         self._task_shutdown_entities: asyncio.Task | None = None
         self._unsub_refresh: CALLBACK_TYPE | None = None
         self._unsub_new_entity: CALLBACK_TYPE | None = None
@@ -426,11 +427,25 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             except TimeoutError:
                 pass
 
+    async def pause_reconnect(self):
+        """Stop new connection attempts, after the current one has ended."""
+        self._reconnect_paused = True
+        if self._task_connect:
+            await asyncio.wait({self._task_connect})
+
+    def resume_reconnect(self):
+        """Allow connection attempts again."""
+        self._reconnect_paused = False
+
     async def _async_reconnect(self):
         """Task: continuously attempt to reconnect to the device."""
         attempts = 0
         while True:
             try:
+                if self._reconnect_paused:
+                    await asyncio.sleep(1)
+                    continue
+
                 # for sub-devices, if it is reported as offline then no need for reconnect.
                 if (
                     self.is_subdevice

@@ -491,6 +491,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.dps_cache = {}
         self.local_nonce = b"0123456789abcdef"  # not-so-random random key
         self.remote_nonce = b""
+        self.session_key_verified = False
         self.dps_whitelist = UPDATE_DPS_WHITELIST
         self.dispatched_dps = {}  # Store payload so we can trigger an event in HA.
         self._last_command_sent = 1  # The time last command was sent
@@ -828,6 +829,33 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
 
         return self.dps_cache.get(cid or "parent", {})
 
+    async def verify_identity(self) -> bool:
+        """
+        Return whether the other side proves to be the device with our ID and key.
+
+        Queries the status by itself, because status() sends type_0d devices a
+        control command, and _negotiate_session_key() accepts a wrong key.
+        """
+        if self.version >= 3.4:
+            await self._negotiate_session_key()
+            if not self.session_key_verified:
+                return False
+        else:
+            self.dev_type = "type_0a"
+
+        query = self._generate_payload(CMDType.DP_QUERY)
+        seqno = self.seqno
+        await self.transport_write(self._encode_message(query))
+        reply = await self.dispatcher.wait_for(seqno, query.cmd)
+        if self.session_key_verified:
+            return True
+
+        status = self._decode_payload(reply.payload)
+        if not status or not status.get("dps"):
+            return False
+        # 3.1 may answer in plain text, which proves the ID but not the key.
+        return self.version > 3.1 or status.get("devId") == self.id
+
     async def heartbeat(self):
         """Send a heartbeat message."""
         return await self.exchange(CMDType.HEART_BEAT)
@@ -1027,6 +1055,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
 
     async def _negotiate_session_key(self):
         self.remote_nonce = b""
+        self.session_key_verified = False
         self.local_key = self.real_local_key
         self.dispatcher.local_key = self.real_local_key
 
@@ -1076,7 +1105,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.remote_nonce = payload[:16]
         hmac_check = hmac.new(self.local_key, self.local_nonce, sha256).digest()
 
-        if hmac_check != payload[16:48]:
+        self.session_key_verified = hmac_check == payload[16:48]
+        if not self.session_key_verified:
             self.debug(
                 "session key negotiation step 2 failed HMAC check! wanted=%r but got=%r",
                 binascii.hexlify(hmac_check),

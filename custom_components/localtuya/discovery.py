@@ -11,12 +11,16 @@ import asyncio
 import json
 import logging
 from hashlib import md5
+from ipaddress import IPv4Interface
 from socket import inet_aton
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from homeassistant.components import network
+from homeassistant.core import HomeAssistant
 
 from .core.pytuya import parser
+from .core.pytuya.const import Affix, CMDType, TuyaMessage
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,7 +30,29 @@ PREFIX_55AA_BIN = b"\x00\x00U\xaa"
 PREFIX_6699_BIN = b"\x00\x00\x66\x99"
 UDP_COMMAND = b"\x00\x00\x00\x00"
 
+BROADCAST_PORTS = (6666, 6667)
+APP_PORT = 7000
+
 DEFAULT_TIMEOUT = 6.0
+
+
+def device_info_request(address: str) -> bytes:
+    """Return the message that asks devices to announce themselves to the address."""
+    payload = json.dumps({"from": "app", "ip": address}).encode()
+    msg = TuyaMessage(
+        0, CMDType.REQ_DEVINFO, None, payload, 0, prefix=Affix.prefix_6699.value
+    )
+    return parser.pack_message(msg, hmac_key=UDP_KEY)
+
+
+async def async_enabled_interfaces(hass: HomeAssistant) -> list[IPv4Interface]:
+    """Return Home Assistant's own IPv4 addresses, with their networks."""
+    return [
+        IPv4Interface(f"{ip['address']}/{ip['network_prefix']}")
+        for adapter in await network.async_get_adapters(hass)
+        if adapter["enabled"]
+        for ip in adapter["ipv4"]
+    ]
 
 
 def decrypt(msg, key):
@@ -62,23 +88,54 @@ class TuyaDiscovery(asyncio.DatagramProtocol):
         """Initialize a new BaseDiscovery."""
         self.devices = {}
         self._listeners = []
+        self._app_transport = None
         self._callback = callback
 
     async def start(self):
         """Start discovery by listening to broadcasts."""
-        loop = asyncio.get_running_loop()
+        self._listeners = await asyncio.gather(
+            *(self._listen(port) for port in BROADCAST_PORTS)
+        )
+        ports = list(BROADCAST_PORTS)
+        try:
+            self._app_transport, _ = app_listener = await self._listen(APP_PORT)
+            self._listeners.append(app_listener)
+            ports.append(APP_PORT)
+        except OSError as ex:
+            _LOGGER.warning(
+                "Devices that only announce themselves when asked can't be discovered, "
+                "UDP port %s can't be opened: %s",
+                APP_PORT,
+                ex,
+            )
+        _LOGGER.debug("Listening to broadcasts on UDP ports %s", ports)
+
+    def _listen(self, port: int):
+        """Open a UDP port that other programs may listen on too."""
         op_reuse_port = {"reuse_port": True} if os.name != "nt" else {}
-        listener = loop.create_datagram_endpoint(
-            lambda: self, local_addr=("0.0.0.0", 6666), **op_reuse_port
+        return asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: self,
+            local_addr=("0.0.0.0", port),
+            allow_broadcast=True,
+            **op_reuse_port,
         )
-        encrypted_listener = loop.create_datagram_endpoint(
-            lambda: self, local_addr=("0.0.0.0", 6667), **op_reuse_port
-        )
-        # tuyaApp_encrypted_listener = loop.create_datagram_endpoint(
-        #     lambda: self, local_addr=("0.0.0.0", 7000), **op_reuse_port
-        # )
-        self._listeners = await asyncio.gather(listener, encrypted_listener)
-        _LOGGER.debug("Listening to broadcasts on UDP port 6666, 6667")
+
+    async def async_request(self, hass: HomeAssistant) -> bool:
+        """Ask devices to announce themselves, and return whether that is possible."""
+        interfaces = await async_enabled_interfaces(hass)
+        if not self._app_transport or self._app_transport.is_closing():
+            return False
+        for own in interfaces:
+            if own.network.prefixlen <= 30:
+                self._app_transport.sendto(
+                    device_info_request(str(own.ip)),
+                    (str(own.network.broadcast_address), APP_PORT),
+                )
+        return True
+
+    def error_received(self, exc):
+        """Handle a message that could not be sent."""
+        _LOGGER.debug("Failed to ask devices to announce themselves: %s", exc)
 
     def close(self):
         """Stop discovery."""
@@ -104,6 +161,9 @@ class TuyaDiscovery(asyncio.DatagramProtocol):
     def device_found(self, device):
         """Discover a new device."""
         gwid, ip = device.get("gwId"), device.get("ip")
+        # Requests of apps, our own included, arrive here too.
+        if not gwid or not ip:
+            return
         # If device found but the ip changed.
         if gwid in self.devices and (self.devices[gwid].get("ip") != ip):
             self.devices.pop(gwid)

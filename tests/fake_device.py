@@ -3,8 +3,9 @@
 import asyncio
 import hmac
 import json
+import socket
 from contextlib import suppress
-from hashlib import sha256
+from hashlib import md5, sha256
 
 from custom_components.localtuya.core.pytuya import parser
 from custom_components.localtuya.core.pytuya.cipher import AESCipher
@@ -19,6 +20,7 @@ READ_COMMANDS = {
     CMDType.HEART_BEAT,
 }
 REMOTE_NONCE = b"fedcba9876543210"
+ANNOUNCE_KEY = md5(b"yGAdlopoPVldABfn").digest()
 
 
 class FakeDevice:
@@ -153,3 +155,50 @@ class FakeDevice:
             payload = AESCipher(key).encrypt(payload, False)
         msg = TuyaMessage(seqno, cmd, 0, b"\0\0\0\0" + payload, 0)
         return parser.pack_message(msg, hmac_key=key if self.version == "3.4" else None)
+
+
+class FakeAnnouncer(asyncio.DatagramProtocol):
+    """Announces a 3.5 device to the address in a request, and only when asked."""
+
+    def __init__(self, dev_id, ip, product_key="p", delay=0):
+        self.info = {"gwId": dev_id, "ip": ip, "version": "3.5"}
+        if product_key:
+            self.info["productKey"] = product_key
+        self.delay = delay
+        self.requests = []
+        self.sender = None
+        self._transport = None
+
+    async def start(self, broadcast_address, port):
+        self.sender, self._port = broadcast_address, port
+        self._transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: self, local_addr=(broadcast_address, port), reuse_port=True
+        )
+        return self
+
+    def stop(self):
+        self._transport.close()
+
+    def datagram_received(self, data, addr):
+        msg = parser.unpack_message(data, hmac_key=ANNOUNCE_KEY, no_retcode=True)
+        assert msg.crc_good
+        request = json.loads(msg.payload)
+        self.requests.append((msg.cmd, request))
+        asyncio.get_running_loop().call_later(
+            self.delay,
+            self._transport.sendto,
+            self._announcement(),
+            (request["ip"], self._port),
+        )
+
+    def announce(self, host, port):
+        """Broadcast without being asked, the way older devices do."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(self._announcement(), (host, port))
+
+    def _announcement(self):
+        payload = b"\x00\x00\x00\x00" + json.dumps(self.info).encode()
+        msg = TuyaMessage(
+            0, CMDType.UDP_NEW, None, payload, 0, prefix=Affix.prefix_6699.value
+        )
+        return parser.pack_message(msg, hmac_key=ANNOUNCE_KEY)

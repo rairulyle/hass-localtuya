@@ -50,6 +50,8 @@ _LOGGER = logging.getLogger(__name__)
 CONF_DP = "dp"
 CONF_VALUE = "value"
 
+REQUEST_INTERVAL = timedelta(minutes=1)
+
 SERVICE_SET_DP = "set_dp"
 SERVICE_SET_DP_SCHEMA = vol.Schema(
     {
@@ -133,6 +135,10 @@ async def async_setup(hass: HomeAssistant, config: dict):
             hass, entry, {device["gwId"]: device["ip"]}, device.get("productKey")
         )
 
+    async def _request_devices(_now=None):
+        """Ask devices that don't broadcast by themselves for their address."""
+        await discovery.async_request(hass)
+
     def _shutdown(event):
         """Clean up resources when shutting down."""
         discovery.close()
@@ -155,6 +161,10 @@ async def async_setup(hass: HomeAssistant, config: dict):
         await discovery.start()
         hass.data[DOMAIN][DATA_DISCOVERY] = discovery
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _shutdown)
+        async_track_time_interval(
+            hass, _request_devices, REQUEST_INTERVAL, cancel_on_shutdown=True
+        )
+        await _request_devices()
     except Exception:  # pylint: disable=broad-except
         _LOGGER.exception("failed to set up discovery")
 

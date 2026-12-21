@@ -100,4 +100,5 @@ class CMDType(IntEnum):
     UDP_NEW = 19  # FR_TYPE_ENCRYPTION
     AP_CONFIG_NEW = 20  # FRM_AP_CFG_WF_V40
     BOARDCAST_LPV34 = 35  # FR_TYPE_BOARDCAST_LPV34
+    REQ_DEVINFO = 37  # asks 3.5 devices on UDP port 7000 to announce themselves
     LAN_EXT_STREAM = 64  # FRM_LAN_EXT_STREAM

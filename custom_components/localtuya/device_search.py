@@ -9,11 +9,10 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
-from ipaddress import AddressValueError, IPv4Address, IPv4Interface, IPv4Network
+from ipaddress import AddressValueError, IPv4Address, IPv4Network
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_DEVICES, CONF_HOST
 from homeassistant.core import HomeAssistant, callback
@@ -28,6 +27,7 @@ from .const import (
     DOMAIN,
 )
 from .core.pytuya import connect as pytuya_connect
+from .discovery import async_enabled_interfaces
 
 if TYPE_CHECKING:
     from .coordinator import TuyaDevice
@@ -303,20 +303,16 @@ class DeviceSearch:
                 known.append(IPv4Address(dev._device_config.host))
 
         hosts: set[str] = set()
-        for adapter in await network.async_get_adapters(self._hass):
-            if not adapter["enabled"]:
-                continue
-            for ip in adapter["ipv4"]:
-                own = IPv4Interface(f"{ip['address']}/{ip['network_prefix']}")
-                networks = {own.network}
-                if own.network.prefixlen < 24:
-                    networks = {
-                        IPv4Network(f"{address}/24", strict=False)
-                        for address in known
-                        if address in own.network
-                    }
-                hosts |= {str(host) for net in networks for host in net.hosts()}
-                hosts.discard(str(own.ip))
+        for own in await async_enabled_interfaces(self._hass):
+            networks = {own.network}
+            if own.network.prefixlen < 24:
+                networks = {
+                    IPv4Network(f"{address}/24", strict=False)
+                    for address in known
+                    if address in own.network
+                }
+            hosts |= {str(host) for net in networks for host in net.hosts()}
+            hosts.discard(str(own.ip))
         return hosts
 
     def _busy_hosts(self) -> set[str]:

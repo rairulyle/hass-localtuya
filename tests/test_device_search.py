@@ -4,11 +4,14 @@ import asyncio
 import json
 import logging
 import os
+import socket
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant import loader
+from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -23,18 +26,19 @@ from homeassistant.helpers import (
 )
 
 import custom_components.localtuya as localtuya
-from custom_components.localtuya import device_search
+from custom_components.localtuya import device_search, discovery
 from custom_components.localtuya.const import DATA_DISCOVERY, DOMAIN
 from custom_components.localtuya.core import pytuya
 from custom_components.localtuya.device_search import DeviceSearch
 from custom_components.localtuya.discovery import TuyaDiscovery
 
 from . import create_entry
-from .fake_device import PORT, READ_COMMANDS, FakeDevice
+from .fake_device import PORT, READ_COMMANDS, FakeAnnouncer, FakeDevice
 
 # The other tests replace these for the whole run.
 REAL_CREATE_TASK = asyncio.create_task
 REAL_GET_RUNNING_LOOP = asyncio.get_running_loop
+REAL_DISCOVERY_START = TuyaDiscovery.start
 
 # Test runs can happen side by side on one machine.
 NET = f"127.7.{os.getpid() % 250 + 1}"
@@ -156,7 +160,7 @@ def localtuya_with(tmp_path, monkeypatch):
 
         monkeypatch.setattr(device_search, "monotonic", lambda: setup.now)
         monkeypatch.setattr(
-            device_search.network,
+            network,
             "async_get_adapters",
             AsyncMock(
                 return_value=[
@@ -619,3 +623,147 @@ async def test_stored_format_only_changes_in_the_address(localtuya_with, on_netw
         before["devices"][ID_A]["host"] = NEW
         assert after == before
         assert setup.entry.version == 4
+
+
+@pytest.fixture
+def real_discovery(localtuya_with, monkeypatch):
+    """Let discovery use real sockets, on ports of this test run alone."""
+    base = 20000 + os.getpid() % 10000 * 3
+    monkeypatch.setattr(TuyaDiscovery, "start", REAL_DISCOVERY_START)
+    monkeypatch.setattr(discovery, "BROADCAST_PORTS", (base, base + 1))
+    monkeypatch.setattr(discovery, "APP_PORT", base + 2)
+    monkeypatch.setattr(localtuya, "REQUEST_INTERVAL", timedelta(seconds=0.05))
+
+
+@pytest.fixture
+async def announcer(real_discovery):
+    """Put devices on the network that only announce themselves when asked."""
+    started = []
+
+    async def _start(dev_id, ip, network=NET, **extra):
+        started.append(fake := FakeAnnouncer(dev_id, ip, **extra))
+        return await fake.start(f"{network}.255", discovery.APP_PORT)
+
+    yield _start
+    for fake in started:
+        fake.stop()
+
+
+async def until(condition):
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("product_key", ["p", None])
+async def test_silent_device_that_moved_is_updated_once(
+    localtuya_with, announcer, product_key
+):
+    fake = await announcer(ID_A, NEW, product_key=product_key)
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await until(lambda: setup.host(ID_A) == NEW)
+        answered = len(fake.requests)
+        await until(lambda: len(fake.requests) >= answered + 5)
+        await setup.settle()
+
+        assert setup.reloads == 1
+        assert setup.scans == []
+
+
+async def test_silent_device_that_did_not_move_changes_nothing(
+    localtuya_with, announcer
+):
+    fake = await announcer(ID_A, OLD)
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await until(lambda: len(fake.requests) >= 5)
+        await setup.settle()
+
+        assert ID_A in setup.hass.data[DOMAIN][DATA_DISCOVERY].devices
+        assert setup.reloads == 0
+
+
+async def test_request_is_a_device_info_request_with_our_address(
+    localtuya_with, announcer
+):
+    fake = await announcer(ID_A, OLD)
+    async with localtuya_with(device(ID_A, KEY_A, OLD)):
+        await until(lambda: fake.requests)
+
+    command, payload = fake.requests[0]
+    assert command == 0x25
+    assert payload == {"from": "app", "ip": f"{NET}.1"}
+
+
+async def test_every_enabled_adapter_is_asked(localtuya_with, announcer, monkeypatch):
+    other_net, disabled_net = NET.replace("127.7", "127.8"), "127.0.99"
+    fakes = [
+        await announcer(ID_A, OLD),
+        await announcer(ID_B, NEW, other_net),
+        await announcer(ID_C, THIRD, disabled_net),
+    ]
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        adapters = await network.async_get_adapters(setup.hass)
+        adapters[0]["ipv4"].append({"address": f"{other_net}.1", "network_prefix": 24})
+        await until(lambda: len(fakes[1].requests) >= 3)
+
+    assert fakes[0].requests
+    assert fakes[1].requests[0][1]["ip"] == f"{other_net}.1"
+    assert not fakes[2].requests
+
+
+async def test_requests_of_apps_are_not_devices(localtuya_with, real_discovery):
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        found = setup.hass.data[DOMAIN][DATA_DISCOVERY]
+        found.datagram_received(discovery.device_info_request(OLD), (OLD, 1))
+        await setup.settle()
+
+        assert found.devices == {}
+        assert setup.reloads == 0
+
+
+async def test_address_comes_from_the_reply_and_not_from_its_sender(
+    localtuya_with, announcer
+):
+    """A router or a Docker bridge can replace the sender's address."""
+    fake = await announcer(ID_A, NEW)
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await until(lambda: setup.host(ID_A) != OLD)
+
+        assert fake.sender != NEW
+        assert setup.host(ID_A) == NEW
+
+
+async def test_app_port_in_use_leaves_the_other_ports_working(
+    localtuya_with, real_discovery, on_network, caplog
+):
+    await on_network(THIRD, FakeDevice(ID_A, KEY_A))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind(("0.0.0.0", discovery.APP_PORT))
+        async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+            await asyncio.sleep(0.3)
+            FakeAnnouncer(ID_A, NEW).announce(f"{NET}.1", discovery.BROADCAST_PORTS[1])
+            await until(lambda: setup.host(ID_A) == NEW)
+            await setup.go_missing()
+
+            assert setup.host(ID_A) == THIRD
+
+    warnings = [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+    warnings = [rec for rec in warnings if rec.name.endswith("localtuya.discovery")]
+    assert len(warnings) == 1
+    assert str(discovery.APP_PORT) in warnings[0].getMessage()
+
+
+async def test_requests_end_when_home_assistant_stops(localtuya_with, announcer):
+    fake = await announcer(ID_A, OLD)
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await until(lambda: fake.requests)
+        await setup.hass.async_stop(force=True)
+        await asyncio.sleep(0.05)
+        asked = len(fake.requests)
+        await asyncio.sleep(0.3)
+
+        assert len(fake.requests) == asked
+        fake.stop()
+        await asyncio.sleep(0.05)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.bind(("0.0.0.0", discovery.APP_PORT))

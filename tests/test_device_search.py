@@ -551,6 +551,20 @@ async def test_search_resumes_when_the_old_address_stops_answering(
         assert setup.host(ID_A) == NEW
 
 
+async def test_refused_address_does_not_stop_the_search_for_good(
+    localtuya_with, on_network
+):
+    await on_network(OLD, FakeDevice(ID_B, KEY_B))
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await setup.go_missing()
+        await on_network(NEW, FakeDevice(ID_A, KEY_A))
+        await setup.advance(3 * 60 * MINUTE)
+        assert setup.host(ID_A) == OLD
+        await setup.advance(3 * 60 * MINUTE)
+
+        assert setup.host(ID_A) == NEW
+
+
 async def test_sub_devices_and_sleeping_devices_are_not_searched(localtuya_with):
     async with localtuya_with(
         device(ID_A, KEY_A, OLD, node_id="node", gateway_id="gateway"),

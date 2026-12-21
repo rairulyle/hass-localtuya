@@ -41,6 +41,7 @@ CHECK_INTERVAL = timedelta(seconds=30)
 MISSING_AFTER = 2 * 60
 FIRST_RETRY = 10 * 60
 NEXT_RETRIES = 30 * 60
+REFUSED_RETRY = 6 * 60 * 60
 
 PORT_TIMEOUT = 1
 MAX_CONNECTIONS = 32
@@ -144,7 +145,7 @@ class _Missing:
     next_search: float
     searches: int = 0
     # Something at the stored address refuses the key, and no search found the device.
-    refused: bool = False
+    refused_until: float = 0
 
 
 class DeviceSearch:
@@ -279,7 +280,8 @@ class DeviceSearch:
                 continue
             state = self._missing.get(dev.id)
             at_home = broadcasts.get(dev.id) == stored[dev.id]
-            if _refuses_key(dev) and (at_home or (state and state.refused)):
+            refused = state and monotonic() < state.refused_until
+            if _refuses_key(dev) and (at_home or refused):
                 continue
             wanted.append(dev)
         if not wanted:
@@ -291,7 +293,8 @@ class DeviceSearch:
 
         for dev in wanted:
             if state := self._missing.get(dev.id):
-                state.refused = dev.id not in located and _refuses_key(dev)
+                refused = dev.id not in located and _refuses_key(dev)
+                state.refused_until = monotonic() + REFUSED_RETRY if refused else 0
         return located, True
 
     async def _identify(

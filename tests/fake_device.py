@@ -38,6 +38,7 @@ class FakeDevice:
         hang_up_on_query=False,
         accept_any_key=False,
         no_status=False,
+        only_pushes=False,
     ):
         self.id = dev_id
         self.key = key.encode()
@@ -48,6 +49,7 @@ class FakeDevice:
         self.hang_up_on_query = hang_up_on_query
         self.accept_any_key = accept_any_key
         self.no_status = no_status
+        self.only_pushes = only_pushes
         self.commands = []
         self.connections = 0
         self.open_now = 0
@@ -144,6 +146,11 @@ class FakeDevice:
         if self.no_status:
             return self._pack(msg.seqno, msg.cmd, b"", session["key"])
         status = json.dumps({"devId": self.id, "dps": {"1": "stop", "2": 40}}).encode()
+        if self.only_pushes:
+            refusal = TuyaMessage(msg.seqno, msg.cmd, 0, b"\0\0\0\0unsupported", 0)
+            return parser.pack_message(refusal) + self._pack(
+                0, CMDType.STATUS, status, session["key"]
+            )
         return self._pack(msg.seqno, msg.cmd, status, session["key"])
 
     def _sign(self, nonce):

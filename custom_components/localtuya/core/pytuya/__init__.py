@@ -493,6 +493,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.remote_nonce = b""
         self.session_key_verified = False
         self.status_of_other_device = False
+        self.own_status_pushed = False
         self.dps_whitelist = UPDATE_DPS_WHITELIST
         self.dispatched_dps = {}  # Store payload so we can trigger an event in HA.
         self._last_command_sent = 1  # The time last command was sent
@@ -586,6 +587,12 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 else:
                     self.dps_cache.setdefault("parent", {})
                     self.dps_cache["parent"].update(dps_payload)
+                if self.version != 3.1 or decoded_message.get("devId") in (
+                    None,
+                    self.id,
+                ):
+                    self.own_status_pushed = True
+                    self.status_of_other_device = False
 
             listener = self.listener and self.listener()
             if listener is not None:
@@ -807,8 +814,9 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         payload = self._decode_payload(msg.payload)
         if command == CMDType.DP_QUERY and not nodeID and msg.payload and payload:
             # 3.1 may answer in plain text, then only the ID tells devices apart.
-            self.status_of_other_device = "Err" in payload or (
-                self.version == 3.1 and payload.get("devId", self.id) != self.id
+            self.status_of_other_device = not self.own_status_pushed and (
+                "Err" in payload
+                or (self.version == 3.1 and payload.get("devId", self.id) != self.id)
             )
 
         # Perform a new exchange (once) if we switched device type

@@ -350,6 +350,20 @@ async def test_connected_device_without_a_status_is_never_searched(
         assert fake.connections == 1
 
 
+@pytest.mark.parametrize("version", ["3.1", "3.3"])
+async def test_connected_device_that_only_pushes_its_status_is_never_searched(
+    localtuya_with, on_network, version
+):
+    fake = await on_network(OLD, FakeDevice(ID_A, KEY_A, version, only_pushes=True))
+    async with localtuya_with(device(ID_A, KEY_A, OLD, version)) as setup:
+        await setup.connected(ID_A)
+        assert setup.devices[OLD]._status
+        await setup.go_missing()
+
+        assert setup.scans == []
+        assert fake.connections == 1
+
+
 async def test_failing_search_keeps_the_pause_between_searches(
     localtuya_with, monkeypatch, caplog
 ):

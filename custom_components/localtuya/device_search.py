@@ -87,6 +87,40 @@ def async_save_addresses(
         hass.config_entries.async_update_entry(entry, data=data)
 
 
+@callback
+def async_is_address_disputed(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    dev_id: str,
+    address: str,
+    announced: dict[str, dict],
+) -> bool:
+    """
+    Return whether another device is at the address, or announced it as well.
+
+    Following both announcements would move the two devices back and forth, with a
+    reload each time. The search settles it, because it asks for proof of the key.
+    """
+    devices: dict[str, dict] = entry.data[CONF_DEVICES]
+    own = {
+        key
+        for key, conf in devices.items()
+        if dev_id in (key, conf.get(CONF_GATEWAY_ID))
+    }
+    if all(devices[key][CONF_HOST] == address for key in own):
+        return False
+    if any(
+        dev._device_config.host == address and dev.id not in own
+        for dev in _online_devices(hass)
+    ):
+        return True
+    return any(
+        conf[CONF_HOST] == address and announced.get(key, {}).get("ip") == address
+        for key, conf in devices.items()
+        if key not in own
+    )
+
+
 def _displaced(parents: dict[str, str], addresses: dict[str, str]) -> dict[str, str]:
     """
     Give devices whose address turned out to belong to another one a freed address.
@@ -333,13 +367,18 @@ class DeviceSearch:
 
     def _busy_hosts(self) -> set[str]:
         """Return the addresses where a LocalTuya device is connected right now."""
-        return {
-            dev._device_config.host
-            for entry in self._hass.config_entries.async_entries(DOMAIN)
-            if (data := self._hass.data[DOMAIN].get(entry.entry_id))
-            for dev in data.devices.values()
-            if _is_online(dev)
-        }
+        return {dev._device_config.host for dev in _online_devices(self._hass)}
+
+
+def _online_devices(hass: HomeAssistant) -> list[TuyaDevice]:
+    """Return the devices of all entries that are connected right now."""
+    return [
+        dev
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if (data := hass.data[DOMAIN].get(entry.entry_id))
+        for dev in data.devices.values()
+        if _is_online(dev)
+    ]
 
 
 def _is_online(dev: TuyaDevice) -> bool:

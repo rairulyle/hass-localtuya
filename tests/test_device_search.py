@@ -602,6 +602,51 @@ async def test_broadcast_never_leaves_two_devices_on_one_address(localtuya_with)
         assert set(setup.devices) == {OLD, NEW}
 
 
+async def test_connected_device_keeps_its_address_in_a_conflict(
+    localtuya_with, on_network
+):
+    await on_network(NEW, FakeDevice(ID_B, KEY_B))
+    async with localtuya_with(
+        device(ID_A, KEY_A, OLD), device(ID_B, KEY_B, NEW)
+    ) as setup:
+        await setup.connected(ID_B)
+        found = setup.hass.data[DOMAIN][DATA_DISCOVERY].device_found
+        for dev_id in (ID_A, ID_B) * 6:
+            found({"gwId": dev_id, "ip": NEW, "productKey": "p"})
+            await setup.hass.async_block_till_done()
+
+        assert setup.reloads == 0
+        assert (setup.host(ID_A), setup.host(ID_B)) == (OLD, NEW)
+
+
+async def test_conflict_of_unreachable_devices_settles(localtuya_with):
+    async with localtuya_with(
+        device(ID_A, KEY_A, OLD), device(ID_B, KEY_B, NEW)
+    ) as setup:
+        found = setup.hass.data[DOMAIN][DATA_DISCOVERY].device_found
+        for dev_id in (ID_A, ID_B) * 6:
+            found({"gwId": dev_id, "ip": NEW, "productKey": "p"})
+            await setup.hass.async_block_till_done()
+
+        assert setup.reloads <= 1
+        assert setup.host(ID_A) != setup.host(ID_B)
+
+
+async def test_broadcasts_correct_swapped_devices(localtuya_with):
+    async with localtuya_with(
+        device(ID_A, KEY_A, OLD), device(ID_B, KEY_B, NEW)
+    ) as setup:
+        found = setup.hass.data[DOMAIN][DATA_DISCOVERY].device_found
+        for at_a, at_b in [(OLD, NEW), (NEW, OLD), (NEW, OLD)]:
+            found({"gwId": ID_A, "ip": at_a, "productKey": "p"})
+            await setup.hass.async_block_till_done()
+            found({"gwId": ID_B, "ip": at_b, "productKey": "p"})
+            await setup.hass.async_block_till_done()
+
+        assert (setup.host(ID_A), setup.host(ID_B)) == (NEW, OLD)
+        assert setup.reloads == 1
+
+
 async def test_broadcast_without_a_product_key_updates_the_address(localtuya_with):
     async with localtuya_with(device(ID_A, KEY_A, OLD, product_key="p")) as setup:
         setup.hass.data[DOMAIN][DATA_DISCOVERY].device_found({"gwId": ID_A, "ip": NEW})

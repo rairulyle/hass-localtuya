@@ -42,7 +42,11 @@ from .const import (
     PLATFORMS,
 )
 
-from .device_search import DeviceSearch, async_save_addresses
+from .device_search import (
+    DeviceSearch,
+    async_is_address_disputed,
+    async_save_addresses,
+)
 from .discovery import TuyaDiscovery
 
 _LOGGER = logging.getLogger(__name__)
@@ -131,9 +135,12 @@ async def async_setup(hass: HomeAssistant, config: dict):
         if entry is None or entry.state != ConfigEntryState.LOADED:
             return
 
-        async_save_addresses(
-            hass, entry, {device["gwId"]: device["ip"]}, device.get("productKey")
-        )
+        dev_id, address = device["gwId"], device["ip"]
+        if async_is_address_disputed(hass, entry, dev_id, address, discovery.devices):
+            _LOGGER.debug("Ignoring announced address %s, it is in use", address)
+            return
+
+        async_save_addresses(hass, entry, {dev_id: address}, device.get("productKey"))
 
     async def _request_devices(_now=None):
         """Ask devices that don't broadcast by themselves for their address."""

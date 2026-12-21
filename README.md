@@ -6,6 +6,7 @@ What this fork changes:
 
 - **Covers:** a cover stops showing opening or closing when the motor reports that it has stopped, also when it finishes at 98 or 99, or never reports a new position.
 - **Auto-configure:** the main cover of a curtain uses the device name, so "Dining Sheer Curtain" becomes `cover.dining_sheer_curtain`.
+- **Changed IP addresses:** a device that gets a new address is found again and reconnected by itself, so no fixed addresses are needed.
 
 ---
 

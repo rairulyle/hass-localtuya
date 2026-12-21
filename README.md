@@ -1,3 +1,14 @@
+## About this fork
+
+This is a fork of [xZetsubou/hass-localtuya](https://github.com/xZetsubou/hass-localtuya), which is where the integration is developed and documented. All credit goes to its authors. It uses the same domain and configuration, so you can switch between the two without setting devices up again.
+
+What this fork changes:
+
+- **Covers:** a cover stops showing opening or closing when the motor reports that it has stopped, also when it finishes at 98 or 99, or never reports a new position.
+- **Auto-configure:** the main cover of a curtain uses the device name, so "Dining Sheer Curtain" becomes `cover.dining_sheer_curtain`.
+
+---
+
 <a  href="https://www.buymeacoffee.com/mrbanderx3"  target="_blank"><img  src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png"  alt="Buy Me A Coffee"  style="height: 30px !important;width: 150px !important;box-shadow: 0px 3px 2px 0px rgba(190, 190, 190, 0.5) !important;-webkit-box-shadow: 0px 3px 2px 0px rgba(190, 190, 190, 0.5) !important;" ></a>
 
 ---

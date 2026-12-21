@@ -421,6 +421,9 @@ async def test_search_never_sends_a_control_command(
 
         assert fake.commands
         assert set(fake.commands) <= READ_COMMANDS
+        # A plain text answer of 3.1 proves the ID alone.
+        found = key == KEY_A or version == "3.1"
+        assert setup.host(ID_A) == (NEW if found else OLD)
 
 
 async def test_unloading_during_a_search_leaves_no_task(localtuya_with, on_network):

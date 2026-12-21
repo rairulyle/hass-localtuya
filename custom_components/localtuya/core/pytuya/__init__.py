@@ -857,6 +857,9 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             return True
 
         status = self._decode_payload(reply.payload)
+        if status is None:
+            # A type_0d device refused the query, in a message our key could decrypt.
+            return self.version > 3.1
         if not status or not status.get("dps"):
             return False
         # 3.1 may answer in plain text, which proves the ID but not the key.

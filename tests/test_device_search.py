@@ -633,6 +633,7 @@ def real_discovery(localtuya_with, monkeypatch):
     monkeypatch.setattr(discovery, "BROADCAST_PORTS", (base, base + 1))
     monkeypatch.setattr(discovery, "APP_PORT", base + 2)
     monkeypatch.setattr(localtuya, "REQUEST_INTERVAL", timedelta(seconds=0.05))
+    monkeypatch.setattr(device_search, "ANSWER_TIME", 0.3)
 
 
 @pytest.fixture
@@ -767,3 +768,43 @@ async def test_requests_end_when_home_assistant_stops(localtuya_with, announcer)
         await asyncio.sleep(0.05)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
             other.bind(("0.0.0.0", discovery.APP_PORT))
+
+
+async def test_search_asks_before_it_scans(localtuya_with, announcer, monkeypatch):
+    monkeypatch.setattr(localtuya, "REQUEST_INTERVAL", timedelta(hours=1))
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        fake = await announcer(ID_A, NEW, delay=0.2)
+        await setup.go_missing()
+
+        assert len(fake.requests) == 1
+        assert setup.host(ID_A) == NEW
+        assert setup.scans == []
+        assert setup.reloads == 1
+
+
+async def test_search_scans_when_nothing_answers(
+    localtuya_with, real_discovery, on_network
+):
+    await on_network(NEW, FakeDevice(ID_A, KEY_A))
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        await setup.go_missing()
+
+        assert len(setup.scans) == 1
+        assert setup.host(ID_A) == NEW
+
+
+async def test_old_answer_does_not_stop_the_search(
+    localtuya_with, announcer, on_network
+):
+    """Another device took the address, and the moved device no longer answers."""
+    fake = await announcer(ID_A, OLD)
+    await on_network(OLD, FakeDevice(ID_B, KEY_B))
+    await on_network(NEW, FakeDevice(ID_A, KEY_A))
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        known = setup.hass.data[DOMAIN][DATA_DISCOVERY].devices
+        await until(lambda: ID_A in known)
+        fake.stop()
+        await asyncio.sleep(0.1)
+        await setup.go_missing()
+
+        assert setup.host(ID_A) == NEW

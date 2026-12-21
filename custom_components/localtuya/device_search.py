@@ -48,6 +48,7 @@ HANDSHAKE_TIMEOUT = 12
 HANDSHAKE_ATTEMPTS = 3
 RETRY_PAUSE = 1
 CLOSE_PAUSE = 0.2
+ANSWER_TIME = 10
 
 
 @callback
@@ -177,6 +178,8 @@ class DeviceSearch:
                 if (state := self._missing.get(dev.id))
                 and state.since + MISSING_AFTER <= now
             ]
+            await self._ask(devices)
+            devices = [dev for dev in devices if not _is_online(dev)]
             async with self._reconnects_paused():
                 located, scanned = await self._locate(devices)
 
@@ -202,6 +205,19 @@ class DeviceSearch:
             if host := moved.get(dev.id):
                 _LOGGER.info("%s found at a new address: %s", dev.friendly_name, host)
         async_save_addresses(self._hass, self._entry, moved)
+
+    async def _ask(self, devices: list[TuyaDevice]) -> None:
+        """
+        Give the devices time to answer a request to announce themselves.
+
+        An answer with a new address reloads the entry, which cancels this search.
+        """
+        discovery = self._hass.data[DOMAIN].get(DATA_DISCOVERY)
+        if discovery and await discovery.async_request(self._hass):
+            # An earlier announcement doesn't tell where a device is now.
+            for dev in devices:
+                discovery.devices.pop(dev.id, None)
+            await asyncio.sleep(ANSWER_TIME)
 
     async def _locate(self, devices: list[TuyaDevice]) -> tuple[dict[str, str], bool]:
         """Return the addresses of the devices, and whether the network was scanned."""

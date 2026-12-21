@@ -18,6 +18,7 @@ permissions:
 jobs:
   deploy:
     name: "Deploy documentation"
+    if: github.repository == 'xZetsubou/hass-localtuya'
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout"

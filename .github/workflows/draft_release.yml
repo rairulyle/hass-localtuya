@@ -31,6 +31,7 @@ env:
 
 jobs:
   generate-release-draft:
+    if: github.repository == 'xZetsubou/hass-localtuya'
     runs-on: ubuntu-latest
 
     steps:

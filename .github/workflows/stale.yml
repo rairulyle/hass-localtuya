@@ -15,7 +15,7 @@ jobs:
   close-fixed-issues:
     runs-on: ubuntu-latest
     if: |
-      github.event_name == 'release' && !github.event.release.prerelease
+      github.repository == 'xZetsubou/hass-localtuya' && github.event_name == 'release' && !github.event.release.prerelease
     permissions:
       issues: write
     steps:
@@ -37,6 +37,7 @@ jobs:
           close-issue-reason: "completed"
 
   stale-issues:
+    if: github.repository == 'xZetsubou/hass-localtuya'
     runs-on: ubuntu-latest
     permissions:
       issues: write

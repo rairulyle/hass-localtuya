@@ -212,16 +212,19 @@ class DeviceSearch:
                 if (state := self._missing.get(dev.id))
                 and state.since + MISSING_AFTER <= now
             ]
-            await self._ask(devices)
-            devices = [dev for dev in devices if not _is_online(dev)]
-            async with self._reconnects_paused():
-                located, scanned = await self._locate(devices)
-
-        for dev in devices:
-            if state := self._missing.get(dev.id):
+            for dev in devices:
+                state = self._missing[dev.id]
                 state.searches += 1
                 delay = FIRST_RETRY if state.searches == 1 else NEXT_RETRIES
-                state.next_search = monotonic() + delay
+                state.next_search = now + delay
+            try:
+                await self._ask(devices)
+                devices = [dev for dev in devices if not _is_online(dev)]
+                async with self._reconnects_paused():
+                    located, scanned = await self._locate(devices)
+            except Exception:  # pylint: disable=broad-except
+                _LOGGER.exception("Search for missing devices failed")
+                return
 
         moved = {
             dev.id: located[dev.id]

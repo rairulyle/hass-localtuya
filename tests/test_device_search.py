@@ -350,6 +350,22 @@ async def test_connected_device_without_a_status_is_never_searched(
         assert fake.connections == 1
 
 
+async def test_failing_search_keeps_the_pause_between_searches(
+    localtuya_with, monkeypatch, caplog
+):
+    async with localtuya_with(device(ID_A, KEY_A, OLD)) as setup:
+        locate = AsyncMock(side_effect=RuntimeError("broken"))
+        monkeypatch.setattr(DeviceSearch, "_locate", locate)
+        await setup.go_missing()
+        for _ in range(2 * 9):
+            await setup.advance(MINUTE / 2)
+        assert locate.await_count == 1
+
+        await setup.advance(MINUTE)
+        assert locate.await_count == 2
+    assert "broken" in caplog.text
+
+
 async def test_one_search_covers_all_missing_devices(localtuya_with, on_network):
     await on_network(f"{NET}.21", FakeDevice(ID_A, KEY_A, "3.4"))
     await on_network(f"{NET}.22", FakeDevice(ID_B, KEY_B, "3.5"))
